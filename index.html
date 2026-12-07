@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Ветровая станция · онлайн</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+<style>
+:root{--bg:#0f1622;--card:#182233;--line:#26344b;--txt:#e6eefc;--mut:#8ea3c2;--acc:#4da3ff;--ok:#39d98a;--bad:#ff5c5c;--gust:#ffb020}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:16px}
+header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+h1{font-size:20px;margin:0}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--bad)}
+.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.mut{color:var(--mut);font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.val{font-size:30px;font-weight:600}
+.unit{font-size:14px;color:var(--mut)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.tab{background:var(--card);border:1px solid var(--line);color:var(--txt);padding:7px 12px;border-radius:10px;cursor:pointer;font-size:13px}
+.tab.active{background:var(--acc);border-color:var(--acc);color:#04121f;font-weight:600}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+.h180{height:180px}.h280{height:280px}.h220{height:220px}
+h3{margin:0 0 8px;font-size:14px;font-weight:600;color:var(--mut)}
+footer{color:var(--mut);font-size:12px;margin:18px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🌬️ Ветровая станция</h1>
+    <span class="dot" id="dot"></span><span class="mut" id="status">подключение…</span>
+  </header>
+
+  <div class="grid">
+    <div class="card"><div class="mut">Скорость ветра</div>
+      <div class="val"><span id="speed">—</span> <span class="unit">м/с</span></div>
+      <div class="mut" id="kmh">—</div></div>
+    <div class="card"><div class="mut">Порыв (за 60 с)</div>
+      <div class="val"><span id="gust">—</span> <span class="unit">м/с</span></div>
+      <div class="mut" id="bf">—</div></div>
+    <div class="card"><div class="mut">Направление</div>
+      <div class="val"><span id="dir">—</span><span class="unit">°</span></div>
+      <div class="mut" id="card">—</div></div>
+    <div class="card" style="display:flex;align-items:center;justify-content:center">
+      <svg width="118" height="118" viewBox="0 0 120 120">
+        <circle cx="60" cy="60" r="52" fill="none" stroke="#26344b" stroke-width="2"/>
+        <text x="60" y="17" fill="#8ea3c2" font-size="11" text-anchor="middle">С</text>
+        <text x="107" y="64" fill="#8ea3c2" font-size="11" text-anchor="middle">В</text>
+        <text x="60" y="113" fill="#8ea3c2" font-size="11" text-anchor="middle">Ю</text>
+        <text x="13" y="64" fill="#8ea3c2" font-size="11" text-anchor="middle">З</text>
+        <g id="arrow" style="transform-origin:60px 60px;transition:transform .6s ease">
+          <polygon points="60,20 68,64 60,56 52,64" fill="#4da3ff"/>
+        </g>
+      </svg>
+    </div>
+  </div>
+
+  <div class="box" style="margin-top:12px">
+    <h3>Живой график скорости · последние 15 минут</h3>
+    <div class="h180"><canvas id="liveChart"></canvas></div>
+  </div>
+
+  <div class="tabs" id="tabs"></div>
+  <div class="mut" id="rangeinfo" style="margin-bottom:8px"></div>
+
+  <div class="box"><h3>Скорость ветра: средняя и порывы, м/с</h3>
+    <div class="h280"><canvas id="speedChart"></canvas></div></div>
+
+  <div class="box"><h3>Направление ветра, ° (откуда дует)</h3>
+    <div class="h220"><canvas id="dirChart"></canvas></div></div>
+
+  <div class="grid">
+    <div class="card"><div class="mut">Средняя за период</div><div class="val" style="font-size:22px"><span id="s_avg">—</span> <span class="unit">м/с</span></div></div>
+    <div class="card"><div class="mut">Максимальный порыв</div><div class="val" style="font-size:22px"><span id="s_max">—</span> <span class="unit">м/с</span></div></div>
+    <div class="card"><div class="mut">Преобладающее направление</div><div class="val" style="font-size:22px" id="s_dir">—</div></div>
+    <div class="card"><div class="mut">Замеров в выборке</div><div class="val" style="font-size:22px" id="s_n">—</div></div>
+  </div>
+
+  <footer>Данные: Supabase · обновление в реальном времени каждые 5 с · архив — минутные агрегаты</footer>
+</div>
+
+<script>
+// ==================== НАСТРОЙКИ (ЗАПОЛНИТЬ) ===========================
+const SUPABASE_URL      = 'https://urrbqngymcbykaywdttr.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVycmJxbmd5bWNieWtheXdkdHRyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5OTI2NzYsImV4cCI6MjExMTU2ODY3Nn0.jULas9bdk-uU9eXBcTTCePtJzpzHO0fQCcfFHCSqB6E';   // только anon / publishable!
+const DEVICE_ID         = 'meteo-01';
+// ======================================================================
+
+const sb  = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const TZ  = -new Date().getTimezoneOffset() * 60;      // секунды к востоку от UTC
+const $   = id => document.getElementById(id);
+const CARD = ['С','ССВ','СВ','ВСВ','В','ВЮВ','ЮВ','ЮЮВ','Ю','ЮЮЗ','ЮЗ','ЗЮЗ','З','ЗСЗ','СЗ','ССЗ'];
+const cardinal = d => CARD[Math.round((((d % 360) + 360) % 360) / 22.5) % 16];
+const fmt = (v, n = 1) => (v === null || v === undefined || isNaN(v)) ? '—' : Number(v).toFixed(n);
+const beaufort = v => { const t=[0.3,1.6,3.4,5.5,8,10.8,13.9,17.2,20.8,24.5,28.5,32.7];
+  let i=0; while(i<t.length && v>=t[i]) i++; return i + ' балл. Бофорта'; };
+
+// ---------- графики ----------
+const GRID='#26344b', TICK='#8ea3c2';
+function baseOpts(yTitle, min, max, unit, decimate) {
+  return {
+    responsive:true, maintainAspectRatio:false, animation:false,
+    parsing:false, normalized:true,
+    interaction:{mode:'nearest', axis:'x', intersect:false},
+    scales:{
+      x:{type:'time', time:{unit:unit}, grid:{color:GRID}, ticks:{color:TICK, maxRotation:0, autoSkip:true}},
+      y:{min:min, max:max, grid:{color:GRID},
+         ticks:{color:TICK, callback:v => yTitle==='°' ? v+'° '+cardinal(v) : v},
+         title:{display:true, text:yTitle, color:TICK}}
+    },
+    plugins:{
+      legend:{labels:{color:'#cfe0f5', boxWidth:12}},
+      decimation:{enabled:!!decimate, algorithm:'lttb', samples:700},
+      tooltip:{callbacks:{label:c => c.dataset.label+': '+(c.parsed.y==null?'—':c.parsed.y.toFixed(1))}}
+    }
+  };
+}
+const liveChart = new Chart($('liveChart'), {
+  type:'line',
+  data:{datasets:[{label:'м/с', data:[], borderColor:'#4da3ff', backgroundColor:'rgba(77,163,255,.18)',
+                   borderWidth:2, pointRadius:0, fill:true, tension:.3}]},
+  options:baseOpts('м/с', 0, undefined, 'minute', false)
+});
+const speedChart = new Chart($('speedChart'), {
+  type:'line',
+  data:{datasets:[
+    {label:'средняя', data:[], borderColor:'#4da3ff', backgroundColor:'rgba(77,163,255,.15)', borderWidth:2, pointRadius:0, fill:true, tension:.25},
+    {label:'порыв (max)', data:[], borderColor:'#ffb020', borderWidth:1, pointRadius:0, fill:false, tension:.25}
+  ]},
+  options:baseOpts('м/с', 0, undefined, 'hour', true)
+});
+const dirOpts = baseOpts('°', 0, 360, 'hour', false);
+dirOpts.scales.y.ticks.stepSize = 45;
+const dirChart = new Chart($('dirChart'), {
+  type:'scatter',
+  data:{datasets:[{label:'направление', data:[], backgroundColor:'rgba(57,217,138,.75)', pointRadius:2}]},
+  options:dirOpts
+});
+
+// ---------- реальное время ----------
+let livePts = [];
+function applyLive(r) {
+  if (!r) return;
+  $('speed').textContent = fmt(r.speed);
+  $('kmh').textContent   = r.speed == null ? 'нет данных с датчика' : (r.speed*3.6).toFixed(1)+' км/ч';
+  $('gust').textContent  = fmt(r.gust);
+  $('bf').textContent    = r.gust == null ? '—' : beaufort(r.gust);
+  $('dir').textContent   = fmt(r.direction, 0);
+  $('card').textContent  = r.direction == null ? '—' : cardinal(r.direction);
+  if (r.direction != null) $('arrow').style.transform = 'rotate('+r.direction+'deg)';
+
+  const age = Math.max(0, (Date.now() - new Date(r.ts).getTime())/1000);
+  const online = age <= 60;
+  $('dot').classList.toggle('on', online);
+  $('status').textContent = online
+      ? 'онлайн · ' + new Date(r.ts).toLocaleTimeString('ru-RU')
+      : 'станция молчит ' + Math.round(age/60) + ' мин';
+
+  if (r.speed != null) livePts.push({x:new Date(r.ts).getTime(), y:r.speed});
+  const cut = Date.now() - 15*60*1000;
+  livePts = livePts.filter(p => p.x >= cut);
+  liveChart.data.datasets[0].data = livePts;
+  liveChart.update('none');
+}
+
+async function fetchLive() {
+  const {data} = await sb.from('wind_live').select('*').eq('device_id', DEVICE_ID).maybeSingle();
+  if (data) applyLive(data);
+}
+
+function subscribe() {
+  sb.channel('wind-live')
+    .on('postgres_changes',
+        {event:'*', schema:'public', table:'wind_live', filter:'device_id=eq.'+DEVICE_ID},
+        p => applyLive(p.new))
+    .subscribe(st => { if (st === 'SUBSCRIBED') fetchLive(); });
+}
+
+// ---------- периоды ----------
+function startOfDay(d){ const x = new Date(d); x.setHours(0,0,0,0); return x; }
+function addDays(d, n){ const x = new Date(d); x.setDate(x.getDate()+n); return x; }
+
+function buildPeriods() {
+  const today = startOfDay(new Date()), tomorrow = addDays(today, 1), out = [];
+  for (let i = 0; i < 7; i++) {
+    const s = addDays(today, -i);
+    out.push({key:'d'+i,
+      label: i===0 ? 'Сегодня' : i===1 ? 'Вчера' : s.toLocaleDateString('ru-RU',{weekday:'short',day:'2-digit',month:'2-digit'}),
+      from:s, to:addDays(s,1), step:120, unit:'hour'});
+  }
+  out.push({key:'week',  label:'Неделя', from:addDays(today,-6),   to:tomorrow, step:900,   unit:'day'});
+  out.push({key:'month', label:'Месяц',  from:addDays(today,-29),  to:tomorrow, step:3600,  unit:'day'});
+  out.push({key:'year',  label:'Год',    from:addDays(today,-364), to:tomorrow, step:86400, unit:'month'});
+  return out;
+}
+const PERIODS = buildPeriods();
+let current = PERIODS[0];
+
+const stepLabel = s => s<3600 ? (s/60)+' мин' : s<86400 ? (s/3600)+' ч' : '1 сутки';
+
+async function loadPeriod(p) {
+  current = p;
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.key === p.key));
+  $('rangeinfo').textContent = 'загрузка…';
+  const {data, error} = await sb.rpc('wind_series', {
+    p_device: DEVICE_ID, p_from: p.from.toISOString(), p_to: p.to.toISOString(),
+    p_step: p.step, p_tz_offset: TZ
+  });
+  if (error) { $('rangeinfo').textContent = 'Ошибка: ' + error.message; return; }
+
+  const sp=[], gu=[], dr=[];
+  let n=0, sum=0, mx=0, sx=0, sy=0;
+  for (const r of data) {
+    const t = new Date(r.ts).getTime(), w = r.n || 1;
+    sp.push({x:t, y:r.speed_avg});
+    gu.push({x:t, y:r.speed_max});
+    if (r.dir_deg != null) {
+      dr.push({x:t, y:r.dir_deg});
+      sx += Math.cos(r.dir_deg*Math.PI/180)*w;
+      sy += Math.sin(r.dir_deg*Math.PI/180)*w;
+    }
+    n += w; sum += r.speed_avg*w; mx = Math.max(mx, r.speed_max || 0);
+  }
+  speedChart.data.datasets[0].data = sp;
+  speedChart.data.datasets[1].data = gu;
+  dirChart.data.datasets[0].data   = dr;
+  for (const ch of [speedChart, dirChart]) {
+    ch.options.scales.x.time.unit = p.unit;
+    ch.options.scales.x.min = p.from.getTime();
+    ch.options.scales.x.max = p.to.getTime();
+    ch.update();
+  }
+  $('rangeinfo').textContent = p.label + ': ' + data.length + ' точек, шаг ' + stepLabel(p.step);
+  $('s_avg').textContent = fmt(n ? sum/n : null);
+  $('s_max').textContent = fmt(mx);
+  const pd = n ? ((Math.atan2(sy,sx)*180/Math.PI)+360)%360 : null;
+  $('s_dir').textContent = pd == null ? '—' : cardinal(pd)+' · '+Math.round(pd)+'°';
+  $('s_n').textContent   = n;
+}
+
+// ---------- инициализация ----------
+const tabs = $('tabs');
+PERIODS.forEach(p => {
+  const b = document.createElement('button');
+  b.className='tab'; b.dataset.key=p.key; b.textContent=p.label;
+  b.onclick = () => loadPeriod(p);
+  tabs.appendChild(b);
+});
+loadPeriod(PERIODS[0]);
+fetchLive();
+subscribe();
+
+// подстраховка: опрос раз в 20 с и обновление графиков раз в минуту
+setInterval(() => { if (!document.hidden) fetchLive(); }, 20000);
+setInterval(() => { if (!document.hidden) loadPeriod(current); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { fetchLive(); loadPeriod(current); } });
+</script>
+</body>
+</html>
